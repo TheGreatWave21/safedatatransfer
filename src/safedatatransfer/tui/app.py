@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import os
 import stat
+import subprocess
 import time
 from collections import Counter
 from concurrent.futures import Future, TimeoutError as FutureTimeout
@@ -33,12 +34,14 @@ from safedatatransfer import __version__
 from safedatatransfer.common.drives import (
     Drive, DriveError, drive_details, human_size, list_drives,
 )
+from safedatatransfer.common import preview as pv
 from safedatatransfer.common.hashing import CHUNK_SIZE
+from safedatatransfer.common.text import clean_text
 from safedatatransfer.local_drop import commands as drop
 from safedatatransfer.tui import visuals
 from safedatatransfer.tui.modals import (
     METHOD_INFO, AcceptModal, CodeModal, ConfirmWipeModal, HelpModal, PasswordModal, PathModal,
-    PeerModal, PlanModal,
+    PeerModal, PlanModal, PreviewModal,
 )
 from safedatatransfer.usb_vault import vault
 from safedatatransfer.usb_vault.commands import (
@@ -68,6 +71,13 @@ def _ts(t: float) -> str:
 def _err(e: BaseException) -> str:
     """Error text for the user; some errors (e.g. timeouts) have an empty message."""
     return str(e) or type(e).__name__
+
+
+def _size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
 
 
 def _path_size(p: Path, limit: int = 20000) -> int:
@@ -152,6 +162,11 @@ class SdtApp(App):
     #send-list:focus { border: round $accent; }
     #send-hint, #recv-hint { height: auto; padding: 0 1; color: $text-muted; }
     #recv-info { height: 1fr; }
+    #drop-recv.has-files #recv-info { height: auto; }
+    #drop-send.narrow { width: 38%; }
+    #recv-list { height: auto; max-height: 9; border: round $primary 60%; background: $surface; }
+    #recv-list:focus { border: round $accent; }
+    #recv-preview { height: 1fr; border: round $primary 60%; padding: 0 1; }
     #drop-foot { height: 3; padding: 0 1; border: round $primary 60%; }
     #drop-status { width: 1fr; }
     #drop-progress { width: 50; }
@@ -198,6 +213,8 @@ class SdtApp(App):
         Binding("s", "drop_send", "Send", show=False),
         Binding("g", "drop_receive", "Receive", show=False),
         Binding("k", "drop_stop", "Stop", show=False),
+        Binding("v", "drop_view", "Large preview", show=False),
+        Binding("t", "drop_show", "Show in Explorer", show=False),
     ]
 
     dry_run: reactive[bool] = reactive(False)
@@ -226,6 +243,8 @@ class SdtApp(App):
         self.send_paths: list[Path] = []
         self.send_sizes: dict[Path, int] = {}
         self.drop_running = ""
+        self.received: list[Path] = []      # files of the last/current receive, in order
+        self.received_dest: Path | None = None
 
     # ------------------------------------------------------------ privacy
 
@@ -299,6 +318,9 @@ class SdtApp(App):
                     with Vertical(id="drop-recv", classes="panel"):
                         yield Static(id="recv-info")
                         yield Static(id="recv-hint")
+                        yield DataTable(id="recv-list", cursor_type="row", zebra_stripes=True)
+                        with VerticalScroll(id="recv-preview"):
+                            yield Static(id="recv-preview-body")
                 with Horizontal(id="drop-foot"):
                     yield Static("idle", id="drop-status")
                     yield ProgressBar(id="drop-progress", show_eta=True)
@@ -320,6 +342,12 @@ class SdtApp(App):
         self.query_one("#drop-recv").border_title = "RECEIVE  (g start · k stop)"
         sl = self.query_one("#send-list", DataTable)
         sl.add_columns("File or folder", "Size")
+        rl = self.query_one("#recv-list", DataTable)
+        rl.add_columns("Received", "Kind", "Size")
+        rl.border_title = "RECEIVED  (↑↓ pick · v large · t show in Explorer)"
+        self.query_one("#recv-preview").border_title = "PREVIEW"
+        rl.display = False
+        self.query_one("#recv-preview").display = False
         self._render_send_list()
         self._render_receive_idle()
         dt = self.query_one("#drive-table", DataTable)
@@ -954,6 +982,16 @@ class SdtApp(App):
                         "send. The other PC must be receiving (tab 4, key [b]g[/b]).")
 
     def _render_receive_idle(self) -> None:
+        if self.received:
+            t = Text()
+            t.append(f"Received {len(self.received)} file(s)", style="bold green")
+            t.append(f"  ·  {human_size(sum(_size(p) for p in self.received))}\n")
+            t.append("Saved in  ", style="dim")
+            t.append(str(self.received_dest or drop.DEFAULT_DEST))
+            self.query_one("#recv-info", Static).update(t)
+            self.query_one("#recv-hint", Static).update(
+                "[dim]Press [b]g[/b] to receive again. Nothing was opened or run.[/dim]")
+            return
         self.query_one("#recv-info", Static).update(Text.from_markup(
             "\n[b]Not receiving.[/b]\n\nPress [b]g[/b] to receive files from another PC.\n"
             "This PC then shows a name and a 6-digit code.\n\n"
@@ -1035,6 +1073,7 @@ class SdtApp(App):
             ask_accept=lambda offer: bool(self._ask(AcceptModal(offer, dest or drop.DEFAULT_DEST),
                                                     cancelled)),
             on_ready=lambda name, code, d: self.call_from_thread(self._show_code, name, code, d),
+            on_file=lambda path: self.call_from_thread(self._add_received, path),
         )
 
     def _can_drop(self) -> bool:
@@ -1134,6 +1173,8 @@ class SdtApp(App):
         except drop.protocol.ProtocolError as e:
             self.notify(str(e), title="Refused", severity="error", timeout=12)
             return
+        self._clear_received()
+        self.received_dest = dest
         self._drop_begin("receiving")
         self._drop_receive(dest)
 
@@ -1144,6 +1185,8 @@ class SdtApp(App):
             self.call_from_thread(self._drop_finished,
                                   f"[green]✔ received {len(got)} file(s)[/green] → {escape(str(dest))}",
                                   True)
+            if got:
+                self.call_from_thread(self._show_received)
         except drop.Cancelled:
             self.call_from_thread(self._drop_finished, "receiving stopped", False)
         except drop.protocol.Rejected as e:
@@ -1151,6 +1194,91 @@ class SdtApp(App):
         except Exception as e:  # shown to the user, never a crash
             self.call_from_thread(self._drop_finished,
                                   f"[red]receiving failed:[/red] {escape(_err(e))}", False)
+
+    # received files: listed as they arrive, previewed inside the app
+
+    def _clear_received(self) -> None:
+        self.received.clear()
+        self.query_one("#recv-list", DataTable).clear()
+        self.query_one("#recv-list").display = False
+        self.query_one("#recv-preview").display = False
+        self.query_one("#recv-preview-body", Static).update("")
+        self.query_one("#drop-recv").remove_class("has-files")
+        self.query_one("#drop-send").remove_class("narrow")
+
+    def _add_received(self, path: Path) -> None:
+        self.received.append(path)
+        table = self.query_one("#recv-list", DataTable)
+        try:
+            shown = path.relative_to(self.received_dest).as_posix() if self.received_dest \
+                else path.name
+        except ValueError:
+            shown = path.name
+        table.add_row(Text(clean_text(shown, 300)), Text(pv.kind_of(path)),
+                      Text(human_size(_size(path))), key=str(len(self.received) - 1))
+        if len(self.received) == 1:
+            table.display = True
+            self.query_one("#recv-preview").display = True
+            self.query_one("#drop-recv").add_class("has-files")
+            self.query_one("#drop-send").add_class("narrow")  # more room for the preview
+            self._preview(path)
+
+    def _show_received(self) -> None:
+        """After the transfer: jump to the list, so the arrow keys browse what arrived."""
+        self.query_one(TabbedContent).active = "drop"
+        self.query_one("#recv-list").focus()
+
+    def _picked(self) -> Path | None:
+        table = self.query_one("#recv-list", DataTable)
+        if not self.received or not table.display:
+            return None
+        row = table.cursor_row
+        return self.received[row] if 0 <= row < len(self.received) else None
+
+    @on(DataTable.RowHighlighted, "#recv-list")
+    def _received_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key is not None and event.row_key.value is not None:
+            self._preview(self.received[int(event.row_key.value)])
+
+    @on(DataTable.RowSelected, "#recv-list")
+    def _received_selected(self, _event: DataTable.RowSelected) -> None:
+        self.action_drop_view()
+
+    @work(thread=True, exclusive=True, group="preview", exit_on_error=False)
+    def _preview(self, path: Path) -> None:
+        info = pv.describe(path)  # the thumbnail takes a few ms up to a fraction of a second
+        if not get_current_worker().is_cancelled:
+            self.call_from_thread(self._show_preview, info)
+
+    def _show_preview(self, info: pv.Preview) -> None:
+        box = self.query_one("#recv-preview")
+        cols = max(20, box.size.width - 4)
+        rows = max(6, box.size.height - 7)  # border + the name / size / place lines
+        self.query_one("#recv-preview-body", Static).update(pv.render(info, cols, rows))
+
+    def action_drop_view(self) -> None:
+        path = self._picked()
+        if path is None:
+            self.notify("No received file to show yet.")
+            return
+        self._open_preview(path)
+
+    @work(exclusive=True, group="ui")
+    async def _open_preview(self, path: Path) -> None:
+        info = await asyncio.to_thread(pv.describe, path)
+        await self.push_screen_wait(PreviewModal(info))
+
+    def action_drop_show(self) -> None:
+        path = self._picked()
+        if path is None:
+            self.notify("No received file to show yet.")
+            return
+        if not path.exists():
+            self.notify(f"{path.name} is not there any more (moved or deleted).",
+                        severity="warning")
+            return
+        # Explorer opens the folder with the file selected; the file itself is not opened.
+        subprocess.Popen(f'explorer /select,"{path}"')
 
     def action_drop_stop(self) -> None:
         if not self.drop_running:
@@ -1164,7 +1292,7 @@ class SdtApp(App):
     _OWN_ACTIONS = {"tab", "copy", "evacuate", "wipe", "unlock", "open_vault", "toggle_dry_run",
                     "help", "quit", "hash_file", "toggle_all", "refresh", "lock", "add_vault",
                     "toggle_banner", "drop_add", "drop_clear", "drop_send", "drop_receive",
-                    "drop_stop"}
+                    "drop_stop", "drop_view", "drop_show"}
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # While a dialog is open, its keys must never trigger app actions (e.g. q = quit).

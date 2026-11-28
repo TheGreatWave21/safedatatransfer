@@ -15,6 +15,7 @@
     sdt drop receive              wait for files (shows a one-time code)
     sdt drop send FILE...         send files to a nearby PC
     sdt drop peers                list nearby receivers
+    sdt preview FILE...           see what a file is (picture, first lines, ...) in the terminal
 """
 
 from __future__ import annotations
@@ -118,8 +119,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="allow a OneDrive/Dropbox/... destination (files would be uploaded)")
     p.add_argument("--name", help="name shown to senders nearby (default: random, e.g. sdt-4821; "
                                   "your PC's name is not broadcast)")
+    p.add_argument("--no-preview", action="store_true",
+                   help="after receiving, only list the files (no pictures or text previews)")
     p = drop_sub.add_parser("peers", help="list nearby receivers")
     p.add_argument("--via", choices=drop.VIA, default="wifi-direct", help=via_help)
+
+    p = top.add_parser("preview", help="see what a file is without opening it: a picture "
+                                       "for photos and videos, the first lines of text, ...")
+    p.add_argument("paths", nargs="+", type=Path, help="files (or folders, to list them)")
 
     return parser
 
@@ -157,11 +164,15 @@ def main(argv: list[str] | None = None) -> int:
                 return usb.cmd_vault_open(args.vault, args.out, args.allow_cloud)
             if args.cmd == "shred":
                 return usb.cmd_vault_shred(args.folder)
+        if args.area == "preview":
+            from safedatatransfer.common.preview import cmd_preview
+            return cmd_preview(args.paths)
         if args.area == "drop":
             if args.cmd == "send":
                 return drop.cmd_send(args.paths, args.to, args.via, args.host, args.code)
             if args.cmd == "receive":
-                return drop.cmd_receive(args.dest, args.via, args.allow_cloud, args.name)
+                return drop.cmd_receive(args.dest, args.via, args.allow_cloud, args.name,
+                                        pictures=not args.no_preview)
             if args.cmd == "peers":
                 return drop.cmd_peers(args.via)
     except (DriveError, usb.SafetyError, ValueError, VaultError, DecryptionError,

@@ -48,6 +48,7 @@ class Hooks:
     ask_accept: Callable[[dict], bool] | None = None                # None: CLI prompt
     on_ready: Callable[[str, str, Path], None] | None = None        # receiver: name, code, dest
     progress: Callable[[int, int], None] | None = None
+    on_file: Callable[[Path], None] | None = None                   # receiver: a file arrived
     cancelled: Callable[[], bool] = field(default=lambda: False)
 
     def check(self) -> None:
@@ -436,21 +437,24 @@ def _receive_on(conn: socket.socket, code: str, dest: Path, hooks: Hooks) -> lis
             return ok
 
         received = protocol.receive_files(ch, dest, accept, hooks.log,
-                                          progress=hooks.checked_progress())
+                                          progress=hooks.checked_progress(),
+                                          on_file=hooks.on_file)
     hooks.log(f"Received {count(len(received), 'file')} into {dest}")
     return received
 
 
 def cmd_receive(dest: Path | None, via: str, allow_cloud: bool = False,
-                name: str | None = None) -> int:
+                name: str | None = None, pictures: bool = True) -> int:
+    from safedatatransfer.common import preview
     bar = CliProgress()
 
     def ready(_name: str, code: str, _dest: Path) -> None:
         bar.log(f"\n    Code:  {code}\n")
         bar.log("Press Ctrl+C to stop.")
     try:
-        receive(dest, via, allow_cloud, name,
-                Hooks(log=bar.log, on_ready=ready, progress=bar.progress))
+        got = receive(dest, via, allow_cloud, name,
+                      Hooks(log=bar.log, on_ready=ready, progress=bar.progress))
     finally:
         bar.end()
+    preview.print_received(got, (dest or DEFAULT_DEST).resolve(), pictures=pictures)
     return 0

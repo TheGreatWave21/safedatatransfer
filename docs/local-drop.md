@@ -77,6 +77,28 @@ In the UI (`sdt` without arguments) the same is on tab **4**: `g` receive, `f` a
 `s` send, `k` stop. Stop works at any point. A file that was only partly received is
 deleted.
 
+## Seeing what you received
+
+Each file shows up as soon as it is saved and verified, so you know what you got and where
+it is without opening Explorer.
+
+- **UI:** the RECEIVED list on tab 4 fills while the transfer runs. Pick a file with the
+  arrow keys to see its preview next to the list. `v` (or Enter) shows it large, `t` opens
+  the folder in Explorer with the file selected.
+- **Command line:** after `sdt drop receive`, every file is listed with its kind, size and
+  folder. With 3 files or fewer you also see their previews. `--no-preview` turns them off.
+  `sdt preview FILE` (or a folder) shows files the same way at any time.
+
+What a preview shows: photos, videos, PDFs and Office documents get a small picture (the same
+thumbnail Explorer would show), drawn with coloured characters in the terminal. Text
+files show their first lines, and zip files show the start of their contents list.
+Programs and scripts get a warning instead.
+
+A preview never opens or runs the file. Text is cleaned of control characters, so a received
+file can't send escape codes to your terminal. Thumbnails are only made for known photo,
+video and document types, never for shortcut-like files (`.lnk`, `.url`, `.scf`, ...)
+whose icon could point to another computer.
+
 ## First-run notes
 
 - **Windows Firewall** may ask once, on the receiver, the first time a link comes up.
@@ -105,8 +127,7 @@ deleted.
 
 - Protocol, encryption, one-connection/linked-PC-only rule: covered by automated tests.
 - Verified on one PC: the waiting receiver owns no TCP or UDP ports.
-- Wi-Fi Direct: advertising and scanning tested on one PC. A real
-  PC-to-PC Wi-Fi Direct transfer still needs testing with **two** Windows PCs.
+- Wi-Fi Direct: real transfers between two Windows PCs work (photos, a one-minute video).
 
 ## Ideas for later
 - Remember trusted PCs so the code is only needed the first time.

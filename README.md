@@ -116,6 +116,10 @@ sdt drop send file.pdf    # on the sending PC: finds it, asks for the code
 ```
 
 Both PCs only need Wi-Fi switched **on**; they don't need to be on the same network.
+When the files have arrived, the receiver lists each one with its kind, size and the folder it
+was saved in, and shows a preview right in the terminal: a small picture for photos and
+videos, the first lines of a text file, the contents of a zip. Nothing is opened or run.
+`sdt preview FILE` shows any file the same way later.
 You can also do this in the UI: tab **4**, then `g` to receive, or `f` and `s` to send. See [docs/local-drop.md](https://github.com/TheGreatWave21/safedatatransfer/blob/main/docs/local-drop.md) for the security design and first-run notes.
 
 ### Interactive UI
@@ -130,6 +134,7 @@ Run `sdt` with no arguments. You can watch sticks appear when you plug them in, 
 | `h` | SHA-256 of the selected file |
 | `f` / `x` / `s` | Drop: add a file or folder / clear the list / send |
 | `g` / `k` | Drop: receive (shows a name and a code) / stop |
+| `↑` `↓` / `v` / `t` | Drop, received files: preview one / large preview / show it in Explorer |
 | `d` | DRY-RUN mode: simulate everything, write nothing |
 | `a` / `r` / `b` | show all drives / refresh / hide the banner |
 | `?` / `q` | help / quit |
@@ -217,7 +222,7 @@ USB flash drives move data around internally (wear levelling) and keep spare blo
 
 ## Status
 
-The USB vault is tested on real sticks and `subst` drives. Local drop's protocol is covered by automated tests. A real PC-to-PC Wi-Fi Direct transfer still needs testing with two PCs. Feedback and issues are welcome. Found a security problem? Please report it privately, see [SECURITY.md](https://github.com/TheGreatWave21/safedatatransfer/blob/main/SECURITY.md).
+The USB vault is tested on real sticks and `subst` drives. Local drop's protocol is covered by automated tests, and real transfers between two PCs over Wi-Fi Direct work (photos, a large video). Feedback and issues are welcome. Found a security problem? Please report it privately, see [SECURITY.md](https://github.com/TheGreatWave21/safedatatransfer/blob/main/SECURITY.md).
 
 <details>
 <summary>Project layout and tests</summary>

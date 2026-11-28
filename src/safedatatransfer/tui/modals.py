@@ -434,6 +434,9 @@ HELP_KEYS = [
         ("s", "send the list to another PC over Wi-Fi Direct"),
         ("g", "receive: show a name and a code, wait for a sender"),
         ("k", "stop sending / receiving"),
+        ("↑ / ↓", "received files: pick one to see its preview (picture, first lines, ...)"),
+        ("v / enter", "large preview of the picked received file"),
+        ("t", "show the picked received file in Explorer"),
     ]),
     ("General", [
         ("d", "toggle DRY-RUN (simulate everything, write nothing)"),
@@ -493,6 +496,33 @@ class HelpModal(ModalScreen[None]):
                     yield Static(table)
                 yield Static(HELP_NOTES)
             yield Static(Text("esc to close", style="dim", justify="center"))
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class PreviewModal(ModalScreen[None]):
+    """A received file, large: the picture or the first lines, its size and where it is."""
+    BINDINGS = [Binding("escape,q,v,enter", "close", "Close")]
+
+    def __init__(self, preview) -> None:
+        super().__init__()
+        self.preview = preview
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog", classes="wide"):
+            yield Static(Text("PREVIEW", style="bold"), classes="dialog-title")
+            with VerticalScroll():
+                yield Static(id="big-preview")
+            yield Static(Text("esc to close · nothing was opened or run", style="dim",
+                              justify="center"))
+
+    def on_mount(self) -> None:
+        from safedatatransfer.common import preview as pv
+        cols = max(20, min(self.app.size.width - 14, 120))
+        rows = max(8, int(self.app.size.height * 0.9) - 14)  # fits the dialog
+        self.query_one("#big-preview", Static).update(
+            pv.render(self.preview, cols, rows, line_limit=rows))
 
     def action_close(self) -> None:
         self.dismiss(None)

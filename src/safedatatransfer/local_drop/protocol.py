@@ -408,6 +408,7 @@ def path_too_long(dest: Path, rels: list[Path]) -> str | None:
 def receive_files(
     ch: SecureChannel, dest: Path, accept: Callable[[dict], bool], log: Log = print,
     max_total: int = 1 << 40, progress: Progress | None = None,
+    on_file: Callable[[Path], None] | None = None,
 ) -> list[Path]:
     offer = ch.recv_json("offer")
     files = offer.get("files")
@@ -500,6 +501,8 @@ def receive_files(
             raise
         received.append(final)
         log(f"  received {final.relative_to(dest)}")
+        if on_file:
+            on_file(final)  # e.g. the UI lists it right away, while the rest still arrives
     ch.recv_json("done")
     ch.send_json({"type": "ok", "received": len(received)})
     return received
