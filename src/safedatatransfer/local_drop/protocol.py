@@ -35,7 +35,7 @@ from spake2 import SPAKE2_A, SPAKE2_B
 
 from safedatatransfer.common import winfs
 from safedatatransfer.common.crypto import hkdf
-from safedatatransfer.common.text import clean_text  # noqa: F401  (re-exported)
+from safedatatransfer.common.text import clean_text, count  # noqa: F401  (clean_text re-exported)
 from safedatatransfer.common.hashing import CHUNK_SIZE
 
 PROTO = b"sdt-drop/1"
@@ -64,6 +64,24 @@ class Rejected(ProtocolError):
     pass
 
 
+class ConnectionLost(ProtocolError):
+    """The other PC went away mid-transfer: it stopped, or the link dropped."""
+
+
+LOST = "The connection to the other PC was lost: it stopped the transfer, or the link dropped."
+
+
+def _lost(sock: socket.socket, e: OSError) -> ConnectionLost:
+    """A clear message instead of e.g. '[WinError 10054] An existing connection was
+    forcibly closed by the remote host'."""
+    if isinstance(e, TimeoutError):
+        t = sock.gettimeout()
+        return ConnectionLost(f"The other PC stopped responding"
+                              f"{f' (nothing for {t:.0f} s)' if t else ''}. The link may have "
+                              "dropped, or the transfer was stopped there.")
+    return ConnectionLost(LOST)
+
+
 # ---------------------------------------------------------------- codes
 
 def new_code() -> str:
@@ -86,15 +104,21 @@ def normalize_code(code: str) -> bytes:
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
     buf = bytearray()
     while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
+        try:
+            chunk = sock.recv(n - len(buf))
+        except OSError as e:
+            raise _lost(sock, e) from e
         if not chunk:
-            raise ProtocolError("Connection closed by peer.")
+            raise ConnectionLost(LOST)
         buf += chunk
     return bytes(buf)
 
 
 def send_frame(sock: socket.socket, payload: bytes) -> None:
-    sock.sendall(struct.pack(">I", len(payload)) + payload)
+    try:
+        sock.sendall(struct.pack(">I", len(payload)) + payload)
+    except OSError as e:
+        raise _lost(sock, e) from e
 
 
 def recv_frame(sock: socket.socket, max_len: int) -> bytes:
@@ -176,10 +200,16 @@ def handshake_sender(sock: socket.socket, code: str) -> SecureChannel:
     except Exception as e:  # spake2 raises on malformed messages
         raise ProtocolError(f"Bad handshake: {e}") from e
     k_s2r, k_r2s, k_conf = _derive(key)
+    wrong = "Wrong code (or someone is interfering). Nothing was sent."
     send_frame(sock, hmac.new(k_conf, b"sender", hashlib.sha256).digest())
-    theirs = recv_frame(sock, MAX_HANDSHAKE_FRAME)
+    try:
+        theirs = recv_frame(sock, MAX_HANDSHAKE_FRAME)
+    except ConnectionLost as e:
+        # A receiver that gets a wrong code does not answer, it just closes (and stops
+        # waiting: the code was its one try). So a close right here means a wrong code.
+        raise WrongCode(wrong + " The receiver has stopped; start it again for a new code.") from e
     if not hmac.compare_digest(theirs, hmac.new(k_conf, b"receiver", hashlib.sha256).digest()):
-        raise WrongCode("Wrong code (or someone is interfering). Nothing was sent.")
+        raise WrongCode(wrong)
     return SecureChannel(sock, k_s2r, k_r2s)
 
 
@@ -324,7 +354,8 @@ def send_files(ch: SecureChannel, files: list[OutgoingFile], sender_name: str, l
         log(f"  sent {f.rel}")
     ch.send_json({"type": "done"})
     ack = ch.recv_json("ok")
-    log(f"Receiver confirmed {ack.get('received')} files.")
+    n = ack.get("received")
+    log(f"Receiver confirmed {count(n, 'file') if isinstance(n, int) else '?'}.")
 
 
 def receive_files(

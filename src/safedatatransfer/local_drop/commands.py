@@ -20,6 +20,7 @@ from typing import Callable
 
 from safedatatransfer.common import firewall, winfs
 from safedatatransfer.common.drives import human_size
+from safedatatransfer.common.text import count
 from safedatatransfer.local_drop import lan, protocol, wifidirect
 
 DEFAULT_DEST = Path.home() / "Downloads" / "sdt-drop"
@@ -176,7 +177,7 @@ def send(paths: list[Path], to: str | None, via: str, host: str | None, code: st
         raise protocol.ProtocolError("Nothing to send.")
     protocol.check_offer_size(files)  # before searching, not after the link is up
     total = sum(f.size for f in files)
-    log(f"Sending {len(files)} files, {human_size(total)}")
+    log(f"Sending {count(len(files), 'file')}, {human_size(total)}")
 
     connector = None
     try:
@@ -238,12 +239,58 @@ def _get_code(code: str | None, hooks: Hooks) -> str:
     return code
 
 
+class CliProgress:
+    """One self-updating progress line for the CLI ("  42%  120 MiB of 300 MiB  18 MiB/s").
+    Log lines printed meanwhile end the progress line first, so the two never mix.
+    Only on a real terminal; with output redirected to a file it stays silent."""
+
+    def __init__(self, stream=None, every: float = 0.25):
+        import sys
+        self._out = stream or sys.stdout
+        self._tty = self._out.isatty() if hasattr(self._out, "isatty") else False
+        self._every = every
+        self._start: float | None = None
+        self._last = 0.0
+        self._open = False  # a progress line is on screen without its newline
+
+    def log(self, msg: str) -> None:
+        self.end()
+        print(msg, file=self._out, flush=True)
+
+    def progress(self, done: int, total: int) -> None:
+        if not self._tty:
+            return
+        now = time.monotonic()
+        if self._start is None:
+            self._start = now
+        if now - self._last < self._every and done < total:
+            return
+        self._last = now
+        pct = done * 100 // total if total else 100
+        speed = done / (now - self._start) if now > self._start else 0
+        line = f"  {pct:3d}%  {human_size(done)} of {human_size(total)}"
+        if speed:
+            line += f"  {human_size(int(speed))}/s"
+        self._out.write("\r" + line.ljust(60))
+        self._out.flush()
+        self._open = True
+
+    def end(self) -> None:
+        """Finish the progress line (if one is showing) with a newline."""
+        if self._open:
+            self._out.write("\n")
+            self._open = False
+
+
 def cmd_send(paths: list[Path], to: str | None, via: str, host: str | None, code: str | None) -> int:
+    bar = CliProgress()
     try:
-        send(paths, to, via, host, code, Hooks())
+        send(paths, to, via, host, code, Hooks(log=bar.log, progress=bar.progress))
     except NoReceivers as e:
-        print(e)
+        bar.log(str(e))
         return 1
+    finally:
+        bar.end()  # an error message must not land at the end of the progress line
     return 0
 
 
@@ -252,7 +299,7 @@ def cmd_send(paths: list[Path], to: str | None, via: str, host: str | None, code
 def _ask_accept(offer: dict) -> bool:
     files = offer.get("files", [])
     total = sum(int(f.get("size", 0)) for f in files)
-    print(f"\n{offer.get('sender', '?')!s:.64} wants to send {len(files)} files ({human_size(total)}):")
+    print(f"\n{offer.get('sender', '?')!s:.64} wants to send {count(len(files), 'file')} ({human_size(total)}):")
     for f in files[:20]:
         print(f"  {human_size(int(f.get('size', 0))):>10}  {str(f.get('path'))[:120]}")
     if len(files) > 20:
@@ -389,14 +436,20 @@ def _receive_on(conn: socket.socket, code: str, dest: Path, hooks: Hooks) -> lis
 
         received = protocol.receive_files(ch, dest, accept, hooks.log,
                                           progress=hooks.checked_progress())
-    hooks.log(f"Received {len(received)} files into {dest}")
+    hooks.log(f"Received {count(len(received), 'file')} into {dest}")
     return received
 
 
 def cmd_receive(dest: Path | None, via: str, allow_cloud: bool = False,
                 name: str | None = None) -> int:
+    bar = CliProgress()
+
     def ready(_name: str, code: str, _dest: Path) -> None:
-        print(f"\n    Code:  {code}\n")
-        print("Press Ctrl+C to stop.")
-    receive(dest, via, allow_cloud, name, Hooks(on_ready=ready))
+        bar.log(f"\n    Code:  {code}\n")
+        bar.log("Press Ctrl+C to stop.")
+    try:
+        receive(dest, via, allow_cloud, name,
+                Hooks(log=bar.log, on_ready=ready, progress=bar.progress))
+    finally:
+        bar.end()
     return 0
