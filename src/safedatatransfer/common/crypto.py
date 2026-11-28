@@ -40,6 +40,8 @@ MIN_PASSWORD_LEN = 12
 
 _COMMON = {"password", "passwort", "qwertz", "qwerty", "123456", "letmein", "iloveyou",
            "admin", "welcome", "secret", "geheim", "monkey", "dragon", "abc123", "usbstick"}
+_ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+_DIGITS = "0123456789"
 
 
 def normalize_password(pw: str) -> str:
@@ -56,7 +58,9 @@ def password_problem(pw: str) -> str | None:
     low = pw.lower()
     if any(w in low for w in _COMMON) and len(pw) < 20:
         return "Password contains a very common word; make it longer or use other words."
-    if low in ("0123456789abcdefghijklmnopqrstuvwxyz"[:len(low)], "1234567890"[:len(low)]):
+    # Any run of the alphabet or of the digits (wrapping 9 -> 0), forwards or backwards.
+    # (Only prefixes of "0123456789abc..." were caught before, so "abcdefghijklm" passed.)
+    if any(low in seq or low in seq[::-1] for seq in (_ALPHABET, _DIGITS * 4)):
         return "Password is a simple sequence."
     return None
 

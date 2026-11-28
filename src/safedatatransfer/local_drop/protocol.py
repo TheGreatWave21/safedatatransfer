@@ -359,17 +359,29 @@ def receive_files(
     dest.mkdir(parents=True, exist_ok=True)
     winfs.set_not_indexed(dest)
     dest_real = dest.resolve()
+    placed: dict[Path, Path] = {Path("."): dest}  # offered folder -> folder written to
+
+    def place_dir(rel_dir: Path) -> Path:
+        # A FILE already named like an offered folder (e.g. "photos") would make mkdir
+        # fail after the receiver accepted; that folder goes to "photos (1)" instead,
+        # consistently for every file in it.
+        if rel_dir not in placed:
+            where = place_dir(rel_dir.parent) / rel_dir.name
+            placed[rel_dir] = _unique(where) if where.exists() and not where.is_dir() else where
+        return placed[rel_dir]
+
     received: list[Path] = []
     done = 0
     for index, (rel, size) in enumerate(planned):
         start = ch.recv_json("file")
         if start.get("index") != index:
             raise ProtocolError("Files arrived out of order.")
+        folder = place_dir(rel.parent)
         # Defence in depth: rel is already sanitized, but a junction placed inside dest
         # (by someone else) must not redirect received files to another folder.
-        if not (dest / rel).parent.resolve().is_relative_to(dest_real):
+        if not folder.resolve().is_relative_to(dest_real):
             raise ProtocolError(f"{rel} would be written outside {dest} (link in the folder?).")
-        final = _unique(dest / rel)
+        final = _unique(folder / rel.name)
         final.parent.mkdir(parents=True, exist_ok=True)
         tmp = final.with_name(f".{final.name}.{secrets.token_hex(4)}.sdt-partial")
         h = hashlib.sha256()

@@ -130,6 +130,20 @@ class ShredOnlyOwnFilesTests(Base):
             self.assertEqual(commands.cmd_vault_shred(out, assume_yes=True), 0)
         self.assertFalse(out.exists())
 
+    def test_empty_folders_made_after_open_are_kept(self):
+        # They were once deleted, although shred promises to leave alone what it did not write.
+        (self.stick / "sub").mkdir()
+        (self.stick / "sub" / "a.txt").write_text("from vault")
+        vault.create_vault(self.stick, self.t / "v", PW, log=_quiet, scrypt_n=FAST)
+        out = self.t / "opened"
+        vault.open_vault(self.t / "v", out, PW, log=_quiet)
+        (out / "mine" / "deeper").mkdir(parents=True)
+        with mock.patch("builtins.print"):
+            self.assertEqual(commands.cmd_vault_shred(out, assume_yes=True), 0)
+        self.assertFalse((out / "sub").exists())  # the vault's own folder goes
+        self.assertTrue((out / "mine" / "deeper").is_dir())
+        self.assertTrue((out / vault.OPENED_MARKER).exists())  # kept with the folder
+
 
 class ProvePasswordTests(Base):
     def test_wrong_password_three_times_means_no_wipe(self):

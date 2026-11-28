@@ -140,6 +140,10 @@ def wipe_files(
     if only is not None:
         scan.files = [p for p in scan.files if p.relative_to(root).as_posix() in only]
         scan.links = [p for p in scan.links if p.relative_to(root).as_posix() in only]
+        # Only folders that held those files may be removed; another (e.g. empty) folder
+        # someone made in there is left alone, like every other file we were not told about.
+        holders = {d for p in (*scan.files, *scan.links) for d in p.parents}
+        scan.dirs = [d for d in scan.dirs if d in holders]
     root_resolved = root.resolve()
     root_dev = os.stat(root).st_dev
     last_check = time.monotonic()

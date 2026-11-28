@@ -77,7 +77,9 @@ class DriveIdentityTests(unittest.TestCase):
 
 class PasswordRuleTests(unittest.TestCase):
     def test_rules(self):
-        for bad in ("short", "aaaaaaaaaaaaaaa", "password12345", "123456789012"):
+        for bad in ("short", "aaaaaaaaaaaaaaa", "password12345", "123456789012",
+                    "abcdefghijklmnop", "ABCDEFGHIJKLM", "zyxwvutsrqponm", "9876543210987",
+                    "4567890123456"):
             self.assertIsNotNone(crypto.password_problem(bad), bad)
         self.assertIsNone(crypto.password_problem(PW))
 

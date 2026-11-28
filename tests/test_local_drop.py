@@ -106,6 +106,20 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual((self.dest / "a.txt").read_text(), "existing")
         self.assertEqual((self.dest / "a (1).txt").read_text(), "hello")
 
+    def test_folder_named_like_an_existing_file(self):
+        # A file "folder" already in the destination once made the whole transfer fail
+        # (FileExistsError) after the receiver had accepted it.
+        self.dest.mkdir()
+        (self.dest / "folder").write_text("existing")
+        r = Transfer(self.files, "123-456", "123-456").run(self.dest)
+        self.assertIsNone(r.receiver_error)
+        self.assertIsNone(r.sender_error)
+        self.assertEqual((self.dest / "folder").read_text(), "existing")
+        self.assertEqual((self.dest / "folder (1)" / "big.bin").stat().st_size,
+                         3 * 1024 * 1024 + 7)
+        self.assertTrue((self.dest / "folder (1)" / "sub" / "empty").exists())
+        self.assertEqual(len(r.received), 3)
+
 
 class ReceiverExposureTests(unittest.TestCase):
     """The receiver takes one connection, only from the linked PC, then closes its port."""

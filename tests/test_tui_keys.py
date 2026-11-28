@@ -288,6 +288,9 @@ class _Helper:
     async def answer(self, modal: str, text: str | None, field: str | None = None):
         await self.wait(lambda: self.screen() == modal)
         if text is not None:
+            # The screen is on the stack a moment before its widgets are mounted (seen on
+            # slow CI runners): wait for the input field too, not just the screen.
+            await self.wait(lambda: self.app.screen.query(field or Input))
             inp = self.app.screen.query_one(field) if field else self.app.screen.query(Input).first()
             inp.value = text
             inp.focus()

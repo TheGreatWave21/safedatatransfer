@@ -400,9 +400,14 @@ def cmd_vault_shred(folder: Path, assume_yes: bool = False) -> int:
     folder = folder.resolve()
     if folder.parent == folder or folder == Path.home().resolve():
         raise SafetyError("Refusing to shred a drive root or your user folder.")
-    present = {p.relative_to(folder).as_posix() for p in scan_tree(folder).files}
+    scan = scan_tree(folder)
+    present = {p.relative_to(folder).as_posix() for p in scan.files}
     mine = present & listed
-    foreign = sorted(present - listed - {vault.OPENED_MARKER})
+    # Folders that hold none of our files (e.g. an empty one made later) are kept as well.
+    holders = {d for p in scan.files if p.relative_to(folder).as_posix() in mine
+               for d in p.parents}
+    foreign = sorted(present - listed - {vault.OPENED_MARKER}) + sorted(
+        d.relative_to(folder).as_posix() + "/" for d in scan.dirs if d not in holders)
     print(f"  !!! ABOUT TO OVERWRITE AND DELETE {len(mine):,} decrypted files in {folder}")
     if foreign:
         print(f"  {len(foreign)} other files in it were NOT written by `vault open` and are "
