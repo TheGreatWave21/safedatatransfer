@@ -72,17 +72,7 @@ def overwrite_and_delete(path: Path, passes: int = 1, cluster: int = 0) -> bool:
         os.unlink(path)
         return False
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD)  # clear read-only
-    # Hidden NTFS data streams would otherwise be deleted with the file, unoverwritten.
-    for name, ssize in winfs.list_streams(path):
-        with open(f"{path}:{name}", "r+b", buffering=0) as s:
-            for _ in range(passes):
-                s.seek(0)
-                left = ssize
-                while left > 0:
-                    n = min(CHUNK_SIZE, left)
-                    s.write(secrets.token_bytes(n))
-                    left -= n
-                os.fsync(s.fileno())
+    overwrite_streams(path, passes)
     size = path.stat().st_size
     span = -(-size // cluster) * cluster if cluster > 0 else size
     with open(path, "r+b", buffering=0) as f:
@@ -108,6 +98,24 @@ def overwrite_and_delete(path: Path, passes: int = 1, cluster: int = 0) -> bool:
     os.replace(path, scrambled)
     scrambled.unlink()
     return True
+
+
+def overwrite_streams(path: Path, passes: int = 1, delete: bool = False) -> None:
+    """Overwrite the hidden NTFS data streams of a file or folder (they would otherwise be
+    deleted with it, unoverwritten). delete=True also removes each stream afterwards."""
+    for name, ssize in winfs.list_streams(path):
+        with open(f"{path}:{name}", "r+b", buffering=0) as s:
+            for _ in range(passes):
+                s.seek(0)
+                left = ssize
+                while left > 0:
+                    n = min(CHUNK_SIZE, left)
+                    s.write(secrets.token_bytes(n))
+                    left -= n
+                os.fsync(s.fileno())
+            s.truncate(0)
+        if delete:
+            os.unlink(f"{path}:{name}")
 
 
 def remove_link(path: Path) -> None:
@@ -201,15 +209,29 @@ def wipe_files(
     scrubbed = 0
     for d in sorted(scan.dirs, key=lambda d: len(d.parts), reverse=True):  # deepest first
         scrubbed += scrub_names(d, slots.get(d, 0))
-        if only is not None and any(d.iterdir()):
-            continue  # still holds files we were told to leave alone
         try:
+            if any(d.iterdir()):
+                if only is None:  # a file in it could not be wiped (error already listed)
+                    errors.append(f"{d}: folder not removed, it still holds files")
+                # Not renamed either: what is left keeps its folder name.
+                continue
+            check_inside(d, root_resolved, root_dev)
             os.chmod(d, stat.S_IWRITE | stat.S_IREAD)  # a read-only folder can't be removed
+            overwrite_streams(d, passes)
             scrambled = d.with_name(secrets.token_hex(8))
             os.replace(d, scrambled)
             scrambled.rmdir()
+        except OutsideRootError as e:
+            errors.append(str(e))
+            log(f"  STOPPED: {e}")
+            return errors
         except OSError as e:
             errors.append(f"{d}: {e}")
+    if only is None:  # the whole drive/folder: the root folder's own streams go too
+        try:
+            overwrite_streams(root, passes, delete=True)
+        except OSError as e:
+            errors.append(f"{root}: data streams of the folder not wiped ({e})")
     scrubbed += scrub_names(root, slots.get(root, 0))
     if scrubbed:
         log(f"  scrubbed {scrubbed} old directory entries (original file names)")

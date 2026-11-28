@@ -75,12 +75,22 @@ def scan_tree(root: Path) -> Scan:
     def on_error(e: OSError) -> None:
         scan.errors.append(f"{e.filename}: cannot read folder ({e.strerror or e})")
 
+    def unsafe(p: Path) -> bool:
+        if windows_rewrites(p.name):
+            scan.errors.append(f"{p}: Windows programs cannot open this name safely (it ends "
+                               "in a dot or space, or is a device name like CON); rename it "
+                               "on the computer that made it. Nothing will be wiped")
+            return True
+        return False
+
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error):
         here = Path(dirpath)
         keep = []
         for d in dirnames:
             p = here / d
             if d.lower() in SKIP_DIRS and here == root:
+                continue
+            if unsafe(p):  # walking into it would list ANOTHER folder's files
                 continue
             if is_link(p):
                 scan.links.append(p)
@@ -90,7 +100,8 @@ def scan_tree(root: Path) -> Scan:
         dirnames[:] = keep  # never descend into links
         for name in filenames:
             p = here / name
-            (scan.links if is_link(p) else scan.files).append(p)
+            if not unsafe(p):
+                (scan.links if is_link(p) else scan.files).append(p)
     # Only real symlinks/junctions may be treated as "just a pointer, remove the entry".
     # Other reparse points (cloud placeholders, deduplicated or archived files, ...) hold
     # data of their own: they are reported as errors, so they are never wiped uncopied.
@@ -101,6 +112,20 @@ def scan_tree(root: Path) -> Scan:
             scan.errors.append(f"{p}: special file (reparse tag {tag:#x}) that sdt cannot "
                                "copy safely; nothing will be wiped")
     return scan
+
+
+_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                 *(f"{dev}{i}" for dev in ("COM", "LPT") for i in (*"0123456789", "¹", "²", "³"))}
+
+
+def windows_rewrites(name: str) -> bool:
+    """True for names that exist on the disk (e.g. made by Linux or macOS on a FAT stick)
+    but that normal Windows paths silently change: "report." and "report " open the file
+    "report", and "CON" (on Windows 10 also "CON.txt") opens the console. Copying or
+    wiping such a name would read or overwrite a different file."""
+    if name.endswith((".", " ")):
+        return True
+    return name.split(".")[0].rstrip(" ").upper() in _DEVICE_NAMES
 
 
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # junction

@@ -139,7 +139,7 @@ The UI locks unlocked vaults after 10 minutes without input.
 ## How `evacuate` works
 
 1. **Password:** you type it twice. It must be at least 12 characters and not a simple pattern. A very common word (like `password`) is only allowed in passwords of 20 characters or more. A few random words work well.
-2. **Encrypt:** it checks for free space, then encrypts every file (and hidden NTFS data streams) into the vault.
+2. **Encrypt:** it checks for free space, then encrypts every file (and its hidden NTFS data streams) into the vault. Data streams attached to a *folder* can't be copied, so a stick that has any is never wiped.
 3. **Verify:** it decrypts every file again, read past the Windows cache, and compares SHA-256 with the original. **If any file fails, nothing is wiped.**
 4. **Same stick?** It checks volume serial, size, file system, hardware serial and disk number.
 5. **Prove the password:** you type it once more (3 tries), so you can't lock yourself out.

@@ -99,7 +99,7 @@ def create_vault(
         started=datetime.now(timezone.utc).isoformat(),
     )
     scan = scan_tree(source)
-    for err in scan.errors:
+    for err in scan.errors + folder_stream_problems(source, scan.dirs):
         result.errors.append(err)
         log(f"  ERROR {err}")
     for link in scan.links:
@@ -346,6 +346,21 @@ def _kdf_params(meta: dict) -> crypto.ScryptParams:
     return crypto.ScryptParams(salt=salt, n=n, r=r, p=p)
 
 
+def folder_stream_problems(root: Path, dirs: list[Path]) -> list[str]:
+    """Folders (root included) that hold hidden NTFS data streams. The vault copies the
+    streams of files, not of folders, and deleting a folder deletes its streams, so such
+    data must never be wiped: it is reported as an error, which stops the wipe."""
+    problems = []
+    for d in (Path(root), *dirs):
+        names = [n for n, _ in winfs.list_streams(d)]
+        if names:
+            where = d.relative_to(root).as_posix() if d != Path(root) else str(root)
+            problems.append(f"{where}: the folder itself holds hidden data streams "
+                            f"({', '.join(names[:3])}) that sdt cannot copy; nothing will "
+                            "be wiped")
+    return problems
+
+
 def _disk_sha256(path: str) -> str:
     """SHA-256 of what is really stored (read past the Windows cache when possible)."""
     h = hashlib.sha256()
@@ -366,7 +381,7 @@ def unverified_files(root: Path, verified: list[FileEntry], *, rehash: bool = Fa
     known = {f.path: f for f in verified}
     root = Path(root)
     scan = scan_tree(root)
-    problems = list(scan.errors)
+    problems = list(scan.errors) + folder_stream_problems(root, scan.dirs)
     if rehash and log:
         log(f"Re-reading {len(scan.files)} files from the stick to compare with the vault...")
     for p in scan.files:

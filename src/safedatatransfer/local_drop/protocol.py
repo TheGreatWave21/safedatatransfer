@@ -73,10 +73,12 @@ def new_code() -> str:
 
 
 def normalize_code(code: str) -> bytes:
-    digits = re.sub(r"\D", "", code)
+    # \d also matches full-width (IME) and other scripts' digits; each becomes its ASCII
+    # digit, or the same code typed on another keyboard would derive a different key.
+    digits = "".join(str(unicodedata.decimal(ch)) for ch in re.findall(r"\d", code))
     if len(digits) != 6:
         raise ValueError("The code has 6 digits, e.g. 482-913.")
-    return digits.encode()
+    return digits.encode("ascii")
 
 
 # ---------------------------------------------------------------- framing
