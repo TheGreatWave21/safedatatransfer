@@ -212,5 +212,81 @@ class LockedFileTests(unittest.TestCase):
             self.assertIn("Cannot read gone.mov", str(cm.exception))
 
 
+class DeclineReasonTests(unittest.TestCase):
+    """The receiver refuses an offer it could not save; the SENDER sees why."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.t = Path(self._t.name)
+        self.src = self.t / "proj"
+        deep = self.src.joinpath(*[f"folder_{i}_" + "x" * 30 for i in range(5)])
+        deep.mkdir(parents=True)
+        (self.src / "first.txt").write_text("1")
+        (deep / "deep.txt").write_text("deep")
+        self.dest = self.t / ("receiver_folder_" + "y" * 80)
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def _transfer(self) -> dict:
+        server = socket.create_server(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+        out: dict = {}
+
+        def receiver():
+            conn, _ = server.accept()
+            server.close()
+            try:
+                drop._receive_on(conn, CODE, self.dest,
+                                 drop.Hooks(log=lambda m: None, ask_accept=lambda o: True))
+            except BaseException as e:  # noqa: BLE001
+                out["receiver"] = e
+
+        th = threading.Thread(target=receiver)
+        th.start()
+        try:
+            drop.send([self.src], None, "wifi-direct", f"127.0.0.1:{port}", CODE,
+                      drop.Hooks(log=lambda m: None))
+        except BaseException as e:  # noqa: BLE001
+            out["sender"] = e
+        th.join(20)
+        return out
+
+    def test_too_long_path_is_refused_before_accepting_when_long_paths_are_off(self):
+        asked = []
+        with mock.patch.object(p.winfs, "long_paths_enabled", return_value=False), \
+                mock.patch.object(drop, "_ask_accept", side_effect=asked.append):
+            out = self._transfer()
+        self.assertIsInstance(out["receiver"], p.Rejected)
+        self.assertIsInstance(out["sender"], p.Rejected)
+        self.assertIn("too long for Windows", str(out["sender"]))  # the sender knows why
+        self.assertIn("deep.txt", str(out["sender"]))
+        self.assertFalse(self.dest.exists(), "nothing may be written, not even first.txt")
+
+    def test_long_paths_on_receives_everything(self):
+        with mock.patch.object(p.winfs, "long_paths_enabled", return_value=True):
+            out = self._transfer()
+        self.assertEqual(out, {})
+        self.assertEqual(sorted(f.name for f in self.dest.rglob("*") if f.is_file()),
+                         ["deep.txt", "first.txt"])
+
+    def test_short_paths_are_fine_even_with_long_paths_off(self):
+        with mock.patch.object(p.winfs, "long_paths_enabled", return_value=False):
+            self.assertIsNone(p.path_too_long(self.t, [Path("a/b.txt")]))
+
+    def test_disk_space_reason_reaches_the_sender(self):
+        full = mock.Mock(free=1)  # the offer is 5 bytes
+        with mock.patch.object(p.shutil, "disk_usage", return_value=full):
+            out = self._transfer()
+        self.assertIn("Not enough space", str(out["sender"]))
+
+    def test_plain_decline_without_reason(self):
+        ch = mock.Mock()
+        ch.recv_json.return_value = {"type": "reject"}
+        with self.assertRaises(p.Rejected) as cm:
+            p.send_files(ch, [], "pc", log=lambda m: None)
+        self.assertEqual(str(cm.exception), "The receiver declined.")
+
+
 if __name__ == "__main__":
     unittest.main()

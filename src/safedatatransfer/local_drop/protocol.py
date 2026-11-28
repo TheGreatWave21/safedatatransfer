@@ -350,7 +350,9 @@ def send_files(ch: SecureChannel, files: list[OutgoingFile], sender_name: str, l
     ch.sock.settimeout(300)
     reply = ch.recv_json()
     if reply.get("type") != "accept":
-        raise Rejected("The receiver declined.")
+        reason = reply.get("reason")
+        raise Rejected("The receiver declined" + (f": {clean_text(str(reason), 300)}"
+                                                  if reason else "."))
     ch.sock.settimeout(60)
     total = sum(f.size for f in files)
     done = 0
@@ -380,6 +382,29 @@ def send_files(ch: SecureChannel, files: list[OutgoingFile], sender_name: str, l
     log(f"Receiver confirmed {count(n, 'file') if isinstance(n, int) else '?'}.")
 
 
+def _decline(ch: SecureChannel, reason: str) -> None:
+    """Refuse the offer; the reason is shown on the sender too (older senders ignore it)."""
+    ch.send_json({"type": "reject", "reason": reason})
+    raise Rejected(reason)
+
+
+def path_too_long(dest: Path, rels: list[Path]) -> str | None:
+    """Why some offered file could not be saved under dest, or None. Without the Windows
+    "long paths" setting (off by default), a path of more than 259 characters fails, and
+    a deep folder that fit on the sender can be too long under the receiver's (longer)
+    folder. That must be found BEFORE accepting, not after half of the files arrived."""
+    if winfs.long_paths_enabled():
+        return None
+    base = dest.resolve()
+    for rel in rels:
+        full = base / rel
+        if winfs.too_long(full) or winfs.too_long(full.parent, is_dir=True):
+            return (f"{rel.as_posix()} would be too long for Windows here ({len(str(full))} "
+                    f"characters, at most {winfs.MAX_FILE_PATH}). Receive into a shorter "
+                    "folder (e.g. C:\\sdt-drop), or send the folder as a zip file.")
+    return None
+
+
 def receive_files(
     ch: SecureChannel, dest: Path, accept: Callable[[dict], bool], log: Log = print,
     max_total: int = 1 << 40, progress: Progress | None = None,
@@ -404,8 +429,9 @@ def receive_files(
         probe = probe.parent
     free = shutil.disk_usage(probe).free
     if total > free:
-        ch.send_json({"type": "reject"})
-        raise Rejected(f"Not enough space: the offer needs {total:,} bytes, {free:,} are free.")
+        _decline(ch, f"Not enough space: the offer needs {total:,} bytes, {free:,} are free.")
+    if (problem := path_too_long(dest, [rel for rel, _ in planned])) is not None:
+        _decline(ch, problem)
     if not accept(shown):
         ch.send_json({"type": "reject"})
         raise Rejected("You declined the transfer.")

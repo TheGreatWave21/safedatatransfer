@@ -181,6 +181,30 @@ def cloud_folder(path: str | os.PathLike) -> str | None:
     return None
 
 
+MAX_FILE_PATH = 259  # MAX_PATH (260) minus the terminating NUL
+MAX_DIR_PATH = 247   # CreateDirectory needs room for an 8.3 file name (MAX_PATH - 12 - NUL)
+
+
+def long_paths_enabled() -> bool:
+    """Can paths longer than MAX_PATH be used here? Needs the system setting
+    LongPathsEnabled (off by default) AND a program that declares it supports them, as
+    python.exe does. Not readable: assume yes, so no transfer is refused on a guess."""
+    if sys.platform != "win32":
+        return True
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+            return bool(winreg.QueryValueEx(k, "LongPathsEnabled")[0])
+    except OSError:
+        return True
+
+
+def too_long(path: str | os.PathLike, is_dir: bool = False) -> bool:
+    """Would Windows refuse this path for being too long (when long paths are off)?"""
+    return len(str(path)) > (MAX_DIR_PATH if is_dir else MAX_FILE_PATH)
+
+
 def filesystem(path: str | os.PathLike) -> str:
     """'FAT32', 'exFAT', 'NTFS', ... of the volume holding path ('' if unknown)."""
     if sys.platform != "win32":

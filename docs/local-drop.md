@@ -88,6 +88,11 @@ deleted.
   On a Windows account without admin rights, "Allow access" asks for an admin password.
   sdt itself still runs without admin rights; the password only lets Windows add the rule.
   The sender never gets this prompt: it only connects out.
+- **Before the receiver is asked**, sdt checks the offer can really be saved: enough free
+  space, and (when Windows' "long paths" setting is off, the default) no path longer than
+  Windows allows under the chosen folder. If not, it declines and both PCs are told why.
+  The sender also checks it can read every file (one open in another program would stop
+  the transfer half-way) before it looks for receivers.
 - **Finding the receiver** can take a while. The sender keeps looking for up to 30 seconds
   (and stops as soon as it finds one). If it still finds nothing: check Wi-Fi is on on both
   PCs, move them closer, and start `sdt drop receive` first. To check that a PC supports
