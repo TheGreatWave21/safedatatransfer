@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from safedatatransfer.common import winfs
+from safedatatransfer.common import firewall, winfs
 from safedatatransfer.common.drives import human_size
 from safedatatransfer.local_drop import lan, protocol, wifidirect
 
@@ -303,6 +303,24 @@ def receiver_name(name: str | None) -> str:
     return f"sdt-{secrets.randbelow(9000) + 1000}"
 
 
+class FirewallBlocked(protocol.ProtocolError):
+    """Windows Firewall would drop the sender's connection (a once-denied prompt)."""
+
+
+def check_firewall(via: str, log: Callable[[str], None] = print) -> None:
+    """Stop BEFORE waiting if Windows Firewall would silently drop the sender's connection.
+    Read-only. A Wi-Fi Direct link is a "Public" network for Windows, so a rule blocking
+    Public stops the receive. On the LAN the network's profile is unknown: only a warning."""
+    if via == "wifi-direct":
+        rules = firewall.find_block_rules(protocol.TCP_PORT, profile="Public")
+        if rules:
+            raise FirewallBlocked(firewall.explain(rules, "a Wi-Fi Direct link is a Public network"))
+    else:
+        rules = firewall.find_block_rules(protocol.TCP_PORT)
+        if rules:
+            log("WARNING: " + firewall.explain(rules, "if this network has that profile"))
+
+
 def check_receive_dest(dest: Path, allow_cloud: bool) -> None:
     if dest.exists() and not dest.is_dir():
         raise protocol.ProtocolError(f"{dest} is a file, not a folder. Use --dest with a folder.")
@@ -318,6 +336,7 @@ def receive(dest: Path | None, via: str, allow_cloud: bool, name: str | None,
     log = hooks.log
     dest = dest or DEFAULT_DEST
     check_receive_dest(dest, allow_cloud)
+    check_firewall(via, log)
     name = receiver_name(name)
     code = protocol.new_code()
 

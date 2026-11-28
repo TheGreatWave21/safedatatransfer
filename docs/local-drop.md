@@ -80,7 +80,11 @@ deleted.
 ## First-run notes
 
 - **Windows Firewall** may ask once, on the receiver, the first time a link comes up.
-  Allowing it is safe (see "What is exposed" above). If you deny it, the sender can't connect.
+  Allowing it is safe (see "What is exposed" above). If you deny it, the sender can't connect,
+  and Windows remembers that and never asks again. `sdt drop receive` checks for this
+  (read-only) and stops with an explanation instead of letting the sender time out. To undo
+  it (needs admin rights): Windows Security → Firewall & network protection → *Allow an app
+  through firewall* → *Change settings* → tick **Public** for `python.exe` (or `sdt.exe`).
   On a Windows account without admin rights, "Allow access" asks for an admin password.
   sdt itself still runs without admin rights; the password only lets Windows add the rule.
   The sender never gets this prompt: it only connects out.

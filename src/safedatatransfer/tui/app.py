@@ -1127,6 +1127,10 @@ class SdtApp(App):
             return
         try:
             drop.check_receive_dest(dest, allow_cloud=False)
+            await asyncio.to_thread(drop.check_firewall, "wifi-direct")
+        except drop.FirewallBlocked as e:
+            self.notify(str(e), title="Blocked by Windows Firewall", severity="error", timeout=30)
+            return
         except drop.protocol.ProtocolError as e:
             self.notify(str(e), title="Refused", severity="error", timeout=12)
             return
