@@ -246,6 +246,7 @@ class DropTabPreviewTests(unittest.TestCase):
             t = Path(t)
             dest = t / "inbox"
             dest.mkdir()
+            dest = dest.resolve()  # full folder name, as the app uses (RUNNER~1 on CI)
             (dest / "notes.txt").write_text("hello from the other PC\nline 2")
             png(dest / "pic.png", 40, 40)
             release = threading.Event()
