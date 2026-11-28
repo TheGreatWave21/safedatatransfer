@@ -176,6 +176,7 @@ def send(paths: list[Path], to: str | None, via: str, host: str | None, code: st
     if not files:
         raise protocol.ProtocolError("Nothing to send.")
     protocol.check_offer_size(files)  # before searching, not after the link is up
+    protocol.check_readable(files)    # a locked file must not stop the transfer half-way
     total = sum(f.size for f in files)
     log(f"Sending {count(len(files), 'file')}, {human_size(total)}")
 

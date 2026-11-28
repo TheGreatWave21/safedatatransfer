@@ -310,6 +310,24 @@ Log = Callable[[str], None]
 Progress = Callable[[int, int], None]  # (bytes done, bytes total)
 
 
+def _unreadable(f: OutgoingFile, e: OSError) -> ProtocolError:
+    why = ("it is open in another program, or you may not read it"
+           if isinstance(e, PermissionError) else (e.strerror or str(e)))
+    return ProtocolError(f"Cannot read {f.rel}: {why}. Close it (or leave it out) and send again.")
+
+
+def check_readable(files: list[OutgoingFile]) -> None:
+    """Open every file once BEFORE anything is offered: a file locked by another program
+    (an open video, a mail database, ...) would otherwise stop the transfer half-way,
+    after the receiver accepted, with only part of the files sent."""
+    for f in files:
+        try:
+            with open(f.local, "rb"):
+                pass
+        except OSError as e:
+            raise _unreadable(f, e) from e
+
+
 def check_offer_size(files: list[OutgoingFile]) -> None:
     """Fail early, with a clear message, if the file list is too big for one transfer."""
     if len(files) > MAX_FILES:
@@ -340,7 +358,11 @@ def send_files(ch: SecureChannel, files: list[OutgoingFile], sender_name: str, l
         ch.send_json({"type": "file", "index": i})
         h = hashlib.sha256()
         sent = 0
-        with open(f.local, "rb") as fin:
+        try:
+            fin = open(f.local, "rb")
+        except OSError as e:  # became unreadable since the check before the offer
+            raise _unreadable(f, e) from e
+        with fin:
             while chunk := fin.read(CHUNK_SIZE):
                 h.update(chunk)
                 ch.send_data(chunk)

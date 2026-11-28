@@ -4,10 +4,12 @@ Everything runs over 127.0.0.1 only."""
 import io
 import os
 import socket
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from safedatatransfer.local_drop import commands as drop
 from safedatatransfer.local_drop import protocol as p
@@ -160,6 +162,54 @@ class CliProgressTests(unittest.TestCase):
         bar.end()
         bar.log("done")
         self.assertEqual(out.getvalue(), "done\n")
+
+
+def _lock(path: Path):
+    """Open a file with no sharing, like a program that keeps it open (Windows only)."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = ctypes.c_void_p
+    k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                              ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    assert h not in (None, ctypes.c_void_p(-1).value)
+    return lambda: k.CloseHandle(h)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class LockedFileTests(unittest.TestCase):
+    def test_locked_file_stops_the_send_before_anything_is_offered(self):
+        # Before: the receiver accepted, got part of the files, then the transfer died
+        # with "PermissionError: [Errno 13] ...".
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "trip"
+            src.mkdir()
+            for n in ("a.jpg", "b.mov", "c.jpg"):
+                (src / n).write_bytes(b"x" * 1000)
+            unlock = _lock(src / "b.mov")
+            try:
+                with mock.patch.object(drop, "_connect_tcp") as connect:
+                    with self.assertRaises(p.ProtocolError) as cm:
+                        drop.send([src], None, "wifi-direct", "127.0.0.1:1", "482-913",
+                                  drop.Hooks(log=lambda m: None))
+                connect.assert_not_called()  # nothing went over the network
+            finally:
+                unlock()
+            self.assertIn("trip/b.mov", str(cm.exception))
+            self.assertIn("open in another program", str(cm.exception))
+
+    def test_file_that_becomes_unreadable_mid_send_is_named(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "gone.mov"
+            f.write_bytes(b"x")
+            files = [p.OutgoingFile(f, "gone.mov", 1)]
+            f.unlink()  # deleted after it was picked
+            ch = mock.Mock()
+            ch.recv_json.return_value = {"type": "accept"}
+            with self.assertRaises(p.ProtocolError) as cm:
+                p.send_files(ch, files, "pc", log=lambda m: None)
+            self.assertIn("Cannot read gone.mov", str(cm.exception))
 
 
 if __name__ == "__main__":
